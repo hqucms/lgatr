@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SlimRMSNorm` normalizes scalars by the RMS over scalars only instead of the joint RMS with the vectors
 - Attention backends no longer take a `dtype` argument or downcast inputs themselves
 - Discuss default changes in v1-vs-v2 docs page
 - Improve xformers attention backend padding

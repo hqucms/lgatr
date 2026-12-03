@@ -117,10 +117,12 @@ class SlimDropout(nn.Module):
 
 
 class SlimRMSNorm(nn.Module):
-    """Joint RMS normalization over vector and scalar features.
+    """RMS normalization of vector and scalar features.
 
-    For vectors the absolute value of the squared norm is used; otherwise the squared norm could
-    be negative under the Lorentz metric.
+    Vectors are normalized by the joint RMS over vector and scalar features, scalars by the RMS
+    over scalar features only, so that the scalar outputs do not depend on the vectors. For
+    vectors the absolute value of the squared norm is used; otherwise the squared norm could be
+    negative under the Lorentz metric.
 
     Parameters
     ----------
@@ -163,7 +165,7 @@ class SlimRMSNorm(nn.Module):
     def forward(
         self, vectors: torch.Tensor, scalars: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Normalize jointly.
+        """Normalize.
 
         Parameters
         ----------
@@ -183,10 +185,11 @@ class SlimRMSNorm(nn.Module):
         s_squared_norm = scalars.square()
         total_features = v_squared_norm.shape[-1] + s_squared_norm.shape[-1]
         mean_squared_norms = (v_squared_norm.sum(-1) + s_squared_norm.sum(-1)) / total_features
-        norm = torch.rsqrt(mean_squared_norms + self.epsilon)
+        norm_v = torch.rsqrt(mean_squared_norms + self.epsilon)
+        norm_s = torch.rsqrt(s_squared_norm.mean(-1) + self.epsilon)
 
-        outputs_v = vectors * norm[..., None, None]
-        outputs_s = scalars * norm[..., None]
+        outputs_v = vectors * norm_v[..., None, None]
+        outputs_s = scalars * norm_s[..., None]
         if self.elementwise_affine:
             outputs_v = outputs_v * self.weight_v
             outputs_s = outputs_s * self.weight_s
