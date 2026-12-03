@@ -15,10 +15,22 @@ def assert_all_trainable_params_get_grads(net, *inputs):
     assert not missing
 
 
+def assert_frozen_params_are_dead(net, *inputs):
+    frozen = [p for p in net.parameters() if not p.requires_grad]
+    for p in frozen:
+        p.requires_grad_(True)
+    outputs = net(*inputs)
+    loss = sum(out.float().pow(2).sum() for out in outputs if out is not None and out.numel() > 0)
+    loss.backward()
+    assert all(p.grad is None or not p.grad.any() for p in frozen)
+
+
 def test_LGATrSlim_frozen_params() -> None:
     # With out_v_channels=0, exactly the zero-size linear_out.weight_v and the dead vector
-    # params of the LAST block (norm2 affine + MLP) are frozen; earlier blocks, the last
-    # block's attention, and all scalar params stay trainable and receive grads.
+    # params of the LAST block (norm2 affine, attention output, MLP) are frozen; the attention
+    # vector output only reaches the scalars through norm2, whose scalar outputs ignore vectors.
+    # Earlier blocks, the rest of the last block's attention, and all scalar params stay
+    # trainable and receive grads.
     net = LGATrSlim(
         in_v_channels=1,
         in_s_channels=5,
@@ -33,15 +45,19 @@ def test_LGATrSlim_frozen_params() -> None:
     assert frozen == {
         "linear_out.weight_v",
         "blocks.2.norm2.weight_v",
+        "blocks.2.attention.linear_out.weight_v",
         "blocks.2.mlp.layers.0.linear.weight_v",
         "blocks.2.mlp.layers.1.weight_v",
     }
-    assert_all_trainable_params_get_grads(net, torch.randn(2, 6, 1, 4), torch.randn(2, 6, 5))
+    inputs = torch.randn(2, 6, 1, 4), torch.randn(2, 6, 5)
+    assert_all_trainable_params_get_grads(net, *inputs)
+    assert_frozen_params_are_dead(net, *inputs)
 
 
 def test_ConditionalLGATrSlim_frozen_params() -> None:
-    # Same as above, but the pre-MLP norm of the conditional block is norm3; norm2 feeds
-    # cross-attention, which stays alive through norm3's joint normalization.
+    # Same as above, but the pre-MLP norm of the conditional block is norm3, so the dead
+    # attention output is the cross-attention one; the self-attention vector output stays
+    # alive through the cross-attention logits.
     net = ConditionalLGATrSlim(
         in_v_channels=1,
         v_channels_cond=1,
@@ -58,16 +74,18 @@ def test_ConditionalLGATrSlim_frozen_params() -> None:
     assert frozen == {
         "linear_out.weight_v",
         "blocks.1.norm3.weight_v",
+        "blocks.1.crossattention.linear_out.weight_v",
         "blocks.1.mlp.layers.0.linear.weight_v",
         "blocks.1.mlp.layers.1.weight_v",
     }
-    assert_all_trainable_params_get_grads(
-        net,
+    inputs = (
         torch.randn(2, 6, 1, 4),
         torch.randn(2, 5, 1, 4),
         torch.randn(2, 6, 5),
         torch.randn(2, 5, 4),
     )
+    assert_all_trainable_params_get_grads(net, *inputs)
+    assert_frozen_params_are_dead(net, *inputs)
 
 
 def test_LGATr_frozen_params() -> None:

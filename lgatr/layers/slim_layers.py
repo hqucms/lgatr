@@ -51,12 +51,17 @@ def _apply_metric(w: torch.Tensor, metric: torch.Tensor, lightcone: bool) -> tor
 
 
 def _freeze_dead_tail(
-    norm: nn.Module, mlp: nn.Module, out_v_channels: int, out_s_channels: int
+    norm: nn.Module,
+    attention: nn.Module,
+    mlp: nn.Module,
+    out_v_channels: int,
+    out_s_channels: int,
 ) -> None:
     """Freeze last-block params that cannot receive grads when an output stream is empty."""
     if out_v_channels == 0:
         if norm.weight_v is not None:
             norm.weight_v.requires_grad_(False)
+        attention.linear_out.weight_v.requires_grad_(False)
         for name, p in mlp.named_parameters():
             if name.endswith("weight_v"):
                 p.requires_grad_(False)

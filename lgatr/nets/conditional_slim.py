@@ -126,7 +126,11 @@ class ConditionalLGATrSlim(nn.Module):
         # norm3 is the pre-MLP norm; norm2 (cross-attention) stays alive
         if num_blocks:
             _freeze_dead_tail(
-                self.blocks[-1].norm3, self.blocks[-1].mlp, out_v_channels, out_s_channels
+                self.blocks[-1].norm3,
+                self.blocks[-1].crossattention,
+                self.blocks[-1].mlp,
+                out_v_channels,
+                out_s_channels,
             )
 
     def forward(

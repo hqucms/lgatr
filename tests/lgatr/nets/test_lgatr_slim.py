@@ -93,6 +93,25 @@ def test_SlimRMSNorm_equivariance(zero_channels: str | None) -> None:
     )
 
 
+def test_SlimRMSNorm_values() -> None:
+    # Vectors are normalized by the joint RMS over vectors and scalars, scalars by their own RMS,
+    # so rescaling the vectors leaves the scalar outputs unchanged.
+    v_channels, s_channels = 8, 6
+    layer = SlimRMSNorm(v_channels, s_channels, elementwise_affine=False).double()
+    v = torch.randn(*BATCH_DIMS[:-1], 4, v_channels, dtype=torch.float64)
+    s = torch.randn(*BATCH_DIMS[:-1], s_channels, dtype=torch.float64)
+    metric = torch.tensor([1.0, -1.0, -1.0, -1.0], dtype=torch.float64)
+
+    outputs_v, outputs_s = layer(v, s)
+    v_squared_norm = (metric[:, None] * v.square()).sum(-2).abs()
+    joint = (v_squared_norm.sum(-1) + s.square().sum(-1)) / (v_channels + s_channels)
+    expected_v = v / (joint + layer.epsilon).sqrt()[..., None, None]
+    expected_s = s / (s.square().mean(-1, keepdim=True) + layer.epsilon).sqrt()
+    torch.testing.assert_close(outputs_v, expected_v, **STRICT_TOLERANCES)
+    torch.testing.assert_close(outputs_s, expected_s, **STRICT_TOLERANCES)
+    torch.testing.assert_close(layer(1e3 * v, s)[1], outputs_s, **STRICT_TOLERANCES)
+
+
 @pytest.mark.parametrize("in_v,out_v,in_s,out_s,nonlinearity", GLU_CASES)
 def test_SlimGLU_equivariance(
     in_v: int, out_v: int, in_s: int, out_s: int, nonlinearity: str

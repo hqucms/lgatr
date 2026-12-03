@@ -112,7 +112,11 @@ class LGATrSlim(nn.Module):
 
         if num_blocks:
             _freeze_dead_tail(
-                self.blocks[-1].norm2, self.blocks[-1].mlp, out_v_channels, out_s_channels
+                self.blocks[-1].norm2,
+                self.blocks[-1].attention,
+                self.blocks[-1].mlp,
+                out_v_channels,
+                out_s_channels,
             )
 
     def forward(
