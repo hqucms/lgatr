@@ -213,6 +213,31 @@ def test_xformers_compiled_path(shape: tuple[int, ...]) -> None:
 
 
 @pytest.mark.skipif(
+    not _xformers_available or not torch.cuda.is_available(),
+    reason="xformers compiled path requires xformers and CUDA",
+)
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+def test_xformers_single_head_stride(dtype: torch.dtype) -> None:
+    # A single head can have any stride, e.g. torch.compile may set it to 1.
+    from xformers.ops.fmha.attn_bias import BlockDiagonalMask
+
+    from lgatr.primitives.attention_backends.xformers import attention
+
+    attn_bias = BlockDiagonalMask.from_seqlens([2, 3])
+    kwargs = dict(dtype=dtype, device="cuda", requires_grad=True)
+    qkv = [torch.randn(1, 1, 5, 8, **kwargs) for _ in range(3)]
+    qkv_strided = [x.as_strided(x.shape, (40, 1, 8, 1)) for x in qkv]
+    backend_fn = torch.compile(attention, fullgraph=True)
+    out = backend_fn(*qkv_strided, attn_bias=attn_bias)
+    out_ref = backend_fn(*qkv, attn_bias=attn_bias)
+    torch.testing.assert_close(out, out_ref, **STRICT_TOLERANCES)
+
+    grads = torch.autograd.grad(out.sum(), qkv)
+    grads_ref = torch.autograd.grad(out_ref.sum(), qkv)
+    torch.testing.assert_close(grads, grads_ref, **STRICT_TOLERANCES)
+
+
+@pytest.mark.skipif(
     not _varlen_available or not torch.cuda.is_available(),
     reason="varlen requires torch>=2.10 and CUDA",
 )

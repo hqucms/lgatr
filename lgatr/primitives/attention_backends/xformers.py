@@ -80,6 +80,11 @@ def attention(
     if pad:
         query, key, value = (torch.nn.functional.pad(t, (0, pad)) for t in (query, key, value))
 
+    if query.shape[2] == 1:
+        # torch.compile may give a single head stride 1, which the kernels reject; squeeze +
+        # unsqueeze resets it to the padded head_dim (contiguous() ignores size-1 dimensions)
+        query, key, value = (t.squeeze(2).unsqueeze(2) for t in (query, key, value))
+
     if torch.compiler.is_compiling() and _fp32_custom_op_supported(query, attn_bias, kwargs):
         # fp32 uses xformers' cutlass kernel, which torch.compile cannot trace; route it
         # through the custom ops below instead.

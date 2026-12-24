@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix compiled `xformers` training in float16/bfloat16 with self-attention block-diagonal masks
 - Handle float16 NaNs from activations beyond the float16 range
 - Fix backward of compiled `LGATr` with the full symmetry group and `in_mv_channels=1` under dynamic shapes
+- Fix `xformers` attention backend rejecting inputs with a single attention head under `torch.compile`
 
 ## [2.0.0] - 29.07.2026
 
