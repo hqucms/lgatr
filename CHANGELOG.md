@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lightcone` option for `LGATrSlim`/`ConditionalLGATrSlim` to take vectors in light-cone coordinates, which keeps Minkowski products of nearly collinear vectors accurate in low precision
 - `lightcone` option in `PrimitivesConfig`, the same for `LGATr`/`ConditionalLGATr` with multivectors
 - `get_lightcone_frame`, `to_lightcone` and `from_lightcone` interface to map vectors into and out of light-cone coordinates, and `get_lightcone_frame_mv`, `to_lightcone_mv` and `from_lightcone_mv` for multivectors
+- `mix_streams` option for `LGATrSlim`/`ConditionalLGATrSlim` to exchange information between vectors and scalars after each block norm
 
 ### Changed
 

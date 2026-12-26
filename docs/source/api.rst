@@ -133,4 +133,5 @@ This approach allows a more efficient implementation while achieving similar per
    lgatr.layers.slim_layers.SlimGLU
    lgatr.layers.slim_layers.SlimLinear
    lgatr.layers.slim_layers.SlimRMSNorm
+   lgatr.layers.slim_layers.SlimMix
    lgatr.layers.slim_layers.SlimDropout

@@ -52,6 +52,9 @@ class LGATrSlim(nn.Module):
     lightcone
         Whether all vector inputs and outputs are in the light-cone coordinates of one frame
         per event, see :func:`~lgatr.interface.lightcone.get_lightcone_frame`.
+    mix_streams
+        Whether to additionally mix the scalar and vector streams after each block norm.
+        Increases performance for shallow networks, but requires a few extra operations.
     """
 
     def __init__(
@@ -73,6 +76,7 @@ class LGATrSlim(nn.Module):
         norm_elementwise_affine: bool = True,
         checkpoint_blocks: bool = False,
         lightcone: bool = False,
+        mix_streams: bool = False,
     ) -> None:
         super().__init__()
 
@@ -97,6 +101,7 @@ class LGATrSlim(nn.Module):
                     dropout_prob=dropout_prob,
                     norm_elementwise_affine=norm_elementwise_affine,
                     lightcone=lightcone,
+                    mix_streams=mix_streams,
                 )
                 for _ in range(num_blocks)
             ]
@@ -117,6 +122,7 @@ class LGATrSlim(nn.Module):
                 self.blocks[-1].mlp,
                 out_v_channels,
                 out_s_channels,
+                mix_streams,
             )
 
     def forward(

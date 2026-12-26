@@ -153,7 +153,8 @@ def _outputs_and_grads(model, *inputs):
     return outputs_v.detach(), outputs_s.detach(), grads
 
 
-def test_ConditionalLGATrSlim_lightcone_matches_cartesian() -> None:
+@pytest.mark.parametrize("mix_streams", [False, True])
+def test_ConditionalLGATrSlim_lightcone_matches_cartesian(mix_streams: bool) -> None:
     # The light-cone coordinates are an exact change of basis: with the same weights, a network
     # fed the mapped vectors computes the same function and gradients, up to rounding.
     channels = dict(
@@ -167,6 +168,7 @@ def test_ConditionalLGATrSlim_lightcone_matches_cartesian() -> None:
         hidden_s_channels=8,
         num_blocks=2,
         num_heads=2,
+        mix_streams=mix_streams,
     )
     cartesian = ConditionalLGATrSlim(**channels).double().eval()
     for block in cartesian.blocks:

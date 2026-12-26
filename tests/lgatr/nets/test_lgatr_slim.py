@@ -7,6 +7,7 @@ from lgatr.layers.slim_layers import (
     SlimDropout,
     SlimGLU,
     SlimLinear,
+    SlimMix,
     SlimMLP,
     SlimRMSNorm,
     SlimSelfAttention,
@@ -110,6 +111,22 @@ def test_SlimRMSNorm_values() -> None:
     torch.testing.assert_close(outputs_v, expected_v, **STRICT_TOLERANCES)
     torch.testing.assert_close(outputs_s, expected_s, **STRICT_TOLERANCES)
     torch.testing.assert_close(layer(1e3 * v, s)[1], outputs_s, **STRICT_TOLERANCES)
+
+
+@pytest.mark.parametrize("v_channels,s_channels", [(4, 9), (9, 4)])
+def test_SlimMix(v_channels: int, s_channels: int) -> None:
+    # SlimMix adds <v, v> and s * v on the shared channels and leaves the others unchanged.
+    v = torch.randn(*BATCH_DIMS, 4, v_channels)
+    s = torch.randn(*BATCH_DIMS, s_channels)
+    outputs_v, outputs_s = SlimMix()(v, s)
+
+    shared = min(v_channels, s_channels)
+    metric = torch.tensor([1.0, -1.0, -1.0, -1.0])
+    expected_v, expected_s = v.clone(), s.clone()
+    expected_v[..., :shared] += s[..., None, :shared] * v[..., :shared]
+    expected_s[..., :shared] += (metric[:, None] * v.square()).sum(-2)[..., :shared]
+    torch.testing.assert_close(outputs_v, expected_v, **TOLERANCES)
+    torch.testing.assert_close(outputs_s, expected_s, **TOLERANCES)
 
 
 @pytest.mark.parametrize("in_v,out_v,in_s,out_s,nonlinearity", GLU_CASES)
@@ -247,12 +264,14 @@ def test_SlimMLP_equivariance(
 @pytest.mark.parametrize("v_channels,s_channels,num_heads", [(32, 4, 1), (16, 8, 4)])
 @pytest.mark.parametrize("dropout_prob", [None, 0.5])
 @pytest.mark.parametrize("norm_elementwise_affine", [False, True])
+@pytest.mark.parametrize("mix_streams", [False, True])
 def test_SlimBlock_equivariance(
     v_channels: int,
     s_channels: int,
     num_heads: int,
     dropout_prob: float | None,
     norm_elementwise_affine: bool,
+    mix_streams: bool,
 ) -> None:
     # SlimBlock is SO(1, 3)-equivariant at eval time.
     layer = SlimBlock(
@@ -261,6 +280,7 @@ def test_SlimBlock_equivariance(
         num_heads=num_heads,
         dropout_prob=dropout_prob,
         norm_elementwise_affine=norm_elementwise_affine,
+        mix_streams=mix_streams,
     )
     layer.eval()
     s = torch.randn(*BATCH_DIMS, s_channels)
@@ -332,7 +352,8 @@ def _outputs_and_grads(model, *inputs):
     return outputs_v.detach(), outputs_s.detach(), grads
 
 
-def test_LGATrSlim_lightcone_matches_cartesian() -> None:
+@pytest.mark.parametrize("mix_streams", [False, True])
+def test_LGATrSlim_lightcone_matches_cartesian(mix_streams: bool) -> None:
     # The light-cone coordinates are an exact change of basis: with the same weights, a network
     # fed the mapped vectors computes the same function and gradients, up to rounding.
     channels = dict(
@@ -344,6 +365,7 @@ def test_LGATrSlim_lightcone_matches_cartesian() -> None:
         hidden_s_channels=8,
         num_blocks=2,
         num_heads=2,
+        mix_streams=mix_streams,
     )
     cartesian = LGATrSlim(**channels).double().eval()
     for block in cartesian.blocks:

@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from lgatr.layers.attention.config import SelfAttentionConfig
@@ -84,6 +85,34 @@ def test_ConditionalLGATrSlim_frozen_params() -> None:
         torch.randn(2, 6, 5),
         torch.randn(2, 5, 4),
     )
+    assert_all_trainable_params_get_grads(net, *inputs)
+    assert_frozen_params_are_dead(net, *inputs)
+
+
+@pytest.mark.parametrize("conditional", [False, True])
+@pytest.mark.parametrize("out_v_channels,out_s_channels", [(0, 3), (2, 0)])
+def test_mix_streams_frozen_params(
+    conditional: bool, out_v_channels: int, out_s_channels: int
+) -> None:
+    # With mix_streams, the last norm and attention stay trainable even if one output is empty.
+    channels = dict(
+        in_v_channels=1,
+        in_s_channels=5,
+        out_v_channels=out_v_channels,
+        out_s_channels=out_s_channels,
+        hidden_v_channels=4,
+        hidden_s_channels=8,
+        num_blocks=2,
+        num_heads=2,
+        mix_streams=True,
+    )
+    v, s = torch.randn(2, 6, 1, 4), torch.randn(2, 6, 5)
+    if conditional:
+        net = ConditionalLGATrSlim(v_channels_cond=1, s_channels_cond=5, **channels)
+        inputs = v, v, s, s
+    else:
+        net = LGATrSlim(**channels)
+        inputs = v, s
     assert_all_trainable_params_get_grads(net, *inputs)
     assert_frozen_params_are_dead(net, *inputs)
 

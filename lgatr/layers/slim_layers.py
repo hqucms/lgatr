@@ -4,7 +4,7 @@ import math
 
 import torch
 from torch import nn
-from torch.nn.functional import dropout, dropout1d
+from torch.nn.functional import dropout, dropout1d, pad
 
 from ..primitives.attention import scaled_dot_product_attention
 from ..utils.misc import get_nonlinearity, residual_add, saturate
@@ -56,17 +56,20 @@ def _freeze_dead_tail(
     mlp: nn.Module,
     out_v_channels: int,
     out_s_channels: int,
+    mix_streams: bool,
 ) -> None:
     """Freeze last-block params that cannot receive grads when an output stream is empty."""
+    # with mix_streams, both streams stay alive up to the MLP input
     if out_v_channels == 0:
-        if norm.weight_v is not None:
-            norm.weight_v.requires_grad_(False)
-        attention.linear_out.weight_v.requires_grad_(False)
+        if not mix_streams:
+            if norm.weight_v is not None:
+                norm.weight_v.requires_grad_(False)
+            attention.linear_out.weight_v.requires_grad_(False)
         for name, p in mlp.named_parameters():
             if name.endswith("weight_v"):
                 p.requires_grad_(False)
     if out_s_channels == 0:
-        if norm.weight_s is not None:
+        if norm.weight_s is not None and not mix_streams:
             norm.weight_s.requires_grad_(False)
         for name, p in mlp.named_parameters():
             if "linear_s" in name:
@@ -199,6 +202,52 @@ class SlimRMSNorm(nn.Module):
             outputs_v = outputs_v * self.weight_v
             outputs_s = outputs_s * self.weight_s
         return outputs_v, outputs_s
+
+
+class SlimMix(nn.Module):
+    """Exchange information between the vector and scalar streams.
+
+    Adds ``<v, v>`` to the scalars and ``s * v`` to the vectors, on the first
+    ``min(v_channels, s_channels)`` channels. :class:`SlimLinear` and :class:`SlimGLU` keep the
+    streams separate, which limits networks with one or two blocks. Not intended for deeper
+    networks, because the products amplify the gradients with every block.
+
+    Parameters
+    ----------
+    lightcone
+        Whether vectors are in light-cone coordinates instead of Cartesian ones.
+    """
+
+    def __init__(self, lightcone: bool = False) -> None:
+        super().__init__()
+        self.lightcone = lightcone
+        self.register_buffer("metric", torch.tensor([1.0, -1.0, -1.0, -1.0]), persistent=False)
+
+    def forward(
+        self, vectors: torch.Tensor, scalars: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Mix the streams.
+
+        Parameters
+        ----------
+        vectors
+            Lorentz vectors of shape ``(..., 4, v_channels)``.
+        scalars
+            Scalar features of shape ``(..., s_channels)``.
+
+        Returns
+        -------
+        outputs_v
+            Mixed Lorentz vectors, same shape as ``vectors``.
+        outputs_s
+            Mixed scalar features, same shape as ``scalars``.
+        """
+        extra = scalars.shape[-1] - vectors.shape[-1]
+        v_squared = _minkowski_product(vectors, vectors, self.metric, self.lightcone)
+        # pad with a negative size crops
+        outputs_v = vectors + vectors * pad(scalars, (0, -extra)).unsqueeze(-2)
+        outputs_s = scalars + pad(v_squared, (0, extra))
+        return saturate(outputs_v), saturate(outputs_s)
 
 
 class SlimLinear(nn.Module):
@@ -640,6 +689,8 @@ class SlimBlock(nn.Module):
         Whether the RMS norms learn a per-channel gain.
     lightcone
         Whether vectors are in light-cone coordinates instead of Cartesian ones.
+    mix_streams
+        Whether to apply :class:`SlimMix` after each norm.
     """
 
     def __init__(
@@ -655,6 +706,7 @@ class SlimBlock(nn.Module):
         dropout_prob: float | None = None,
         norm_elementwise_affine: bool = True,
         lightcone: bool = False,
+        mix_streams: bool = False,
     ) -> None:
         super().__init__()
 
@@ -664,6 +716,8 @@ class SlimBlock(nn.Module):
         self.norm2 = SlimRMSNorm(
             v_channels, s_channels, elementwise_affine=norm_elementwise_affine, lightcone=lightcone
         )
+
+        self.mix = SlimMix(lightcone=lightcone) if mix_streams else None
 
         self.attention = SlimSelfAttention(
             v_channels=v_channels,
@@ -707,6 +761,8 @@ class SlimBlock(nn.Module):
             Scalar features of shape ``(..., items, s_channels)``.
         """
         h_v, h_s = self.norm1(vectors, scalars)
+        if self.mix is not None:
+            h_v, h_s = self.mix(h_v, h_s)
 
         h_v, h_s = self.attention(
             h_v,
@@ -718,6 +774,8 @@ class SlimBlock(nn.Module):
         outputs_s = residual_add(scalars, h_s)
 
         h_v, h_s = self.norm2(outputs_v, outputs_s)
+        if self.mix is not None:
+            h_v, h_s = self.mix(h_v, h_s)
 
         h_v, h_s = self.mlp(h_v, h_s)
 
@@ -919,6 +977,8 @@ class ConditionalSlimBlock(nn.Module):
         Whether the :class:`SlimRMSNorm` instances learn per-channel gains.
     lightcone
         Whether vectors are in light-cone coordinates instead of Cartesian ones.
+    mix_streams
+        Whether to apply :class:`SlimMix` after each norm.
     """
 
     def __init__(
@@ -936,6 +996,7 @@ class ConditionalSlimBlock(nn.Module):
         dropout_prob: float | None = None,
         norm_elementwise_affine: bool = True,
         lightcone: bool = False,
+        mix_streams: bool = False,
     ) -> None:
         super().__init__()
 
@@ -948,6 +1009,8 @@ class ConditionalSlimBlock(nn.Module):
         self.norm3 = SlimRMSNorm(
             v_channels, s_channels, elementwise_affine=norm_elementwise_affine, lightcone=lightcone
         )
+
+        self.mix = SlimMix(lightcone=lightcone) if mix_streams else None
 
         self.selfattention = SlimSelfAttention(
             v_channels=v_channels,
@@ -1017,6 +1080,8 @@ class ConditionalSlimBlock(nn.Module):
 
         # self-attention block
         h_v, h_s = self.norm1(vectors, scalars)
+        if self.mix is not None:
+            h_v, h_s = self.mix(h_v, h_s)
         h_v, h_s = self.selfattention(
             h_v,
             h_s,
@@ -1027,6 +1092,8 @@ class ConditionalSlimBlock(nn.Module):
 
         # cross-attention block
         h_v, h_s = self.norm2(outputs_v, outputs_s)
+        if self.mix is not None:
+            h_v, h_s = self.mix(h_v, h_s)
         h_v, h_s = self.crossattention(
             h_v,
             vectors_cond,
@@ -1039,6 +1106,8 @@ class ConditionalSlimBlock(nn.Module):
 
         # MLP block
         h_v, h_s = self.norm3(outputs_v, outputs_s)
+        if self.mix is not None:
+            h_v, h_s = self.mix(h_v, h_s)
         h_v, h_s = self.mlp(h_v, h_s)
         outputs_v = residual_add(outputs_v, h_v)
         outputs_s = residual_add(outputs_s, h_s)

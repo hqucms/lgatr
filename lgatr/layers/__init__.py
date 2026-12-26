@@ -19,6 +19,7 @@ from .slim_layers import (
     SlimDropout,
     SlimGLU,
     SlimLinear,
+    SlimMix,
     SlimMLP,
     SlimRMSNorm,
     SlimSelfAttention,
