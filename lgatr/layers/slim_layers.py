@@ -34,6 +34,9 @@ def _minkowski_product(
     a: torch.Tensor, b: torch.Tensor, metric: torch.Tensor, lightcone: bool
 ) -> torch.Tensor:
     """Minkowski product over the component dim (-2), reduced away."""
+    if a.dtype == torch.float16:
+        # the terms can overflow even if the product is small, and inf - inf = nan
+        a, b = a.float(), b.float()
     if lightcone:
         aplus, aminus, aT1, aT2 = a.unbind(-2)
         bplus, bminus, bT1, bT2 = b.unbind(-2)
@@ -201,7 +204,7 @@ class SlimRMSNorm(nn.Module):
         if self.elementwise_affine:
             outputs_v = outputs_v * self.weight_v
             outputs_s = outputs_s * self.weight_s
-        return outputs_v, outputs_s
+        return saturate(outputs_v.to(vectors.dtype)), saturate(outputs_s.to(scalars.dtype))
 
 
 class SlimMix(nn.Module):
@@ -247,7 +250,7 @@ class SlimMix(nn.Module):
         # pad with a negative size crops
         outputs_v = vectors + vectors * pad(scalars, (0, -extra)).unsqueeze(-2)
         outputs_s = scalars + pad(v_squared, (0, extra))
-        return saturate(outputs_v), saturate(outputs_s)
+        return saturate(outputs_v), saturate(outputs_s.to(scalars.dtype))
 
 
 class SlimLinear(nn.Module):
@@ -327,6 +330,7 @@ class SlimLinear(nn.Module):
         outputs_s
             Scalar features of shape ``(..., out_s_channels)``.
         """
+        vectors, scalars = saturate(vectors), saturate(scalars)
         outputs_v = nn.functional.linear(vectors, self.weight_v)
         if self.linear_s is not None:
             outputs_s = self.linear_s(scalars)
@@ -433,7 +437,7 @@ class SlimGLU(nn.Module):
 
         v_gates = self._get_inner_product(v_gates_1, v_gates_2)
 
-        outputs_v = saturate(self.nonlinearity_v(v_gates) * v_pre)
+        outputs_v = saturate((self.nonlinearity_v(v_gates) * v_pre).to(v_pre.dtype))
         outputs_s = saturate(self.nonlinearity(s_gates) * s_pre)
         return outputs_v, outputs_s
 

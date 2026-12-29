@@ -113,6 +113,16 @@ def test_SlimRMSNorm_values() -> None:
     torch.testing.assert_close(layer(1e3 * v, s)[1], outputs_s, **STRICT_TOLERANCES)
 
 
+@pytest.mark.parametrize("lightcone", [False, True])
+def test_SlimRMSNorm_float16(lightcone: bool) -> None:
+    # The norm is correct in float16 even if terms of the Minkowski product exceed its range.
+    layer = SlimRMSNorm(8, 6, elementwise_affine=False, lightcone=lightcone)
+    v = (1e3 * torch.randn(*BATCH_DIMS[:-1], 4, 8)).half()
+    s = torch.randn(*BATCH_DIMS[:-1], 6).half()
+    outputs_v, _ = layer(v, s)
+    torch.testing.assert_close(outputs_v, layer(v.float(), s.float())[0].half())
+
+
 @pytest.mark.parametrize("v_channels,s_channels", [(4, 9), (9, 4)])
 def test_SlimMix(v_channels: int, s_channels: int) -> None:
     # SlimMix adds <v, v> and s * v on the shared channels and leaves the others unchanged.
@@ -384,3 +394,28 @@ def test_LGATrSlim_lightcone_matches_cartesian(mix_streams: bool) -> None:
     torch.testing.assert_close(from_lightcone(outputs_v_lc, frame), outputs_v, **STRICT_TOLERANCES)
     torch.testing.assert_close(outputs_s_lc, outputs_s, **STRICT_TOLERANCES)
     torch.testing.assert_close(grads_lc, grads, **STRICT_TOLERANCES)
+
+
+def test_SlimLinear_float16() -> None:
+    # Inputs pushed to inf by dropout or fake quantization are saturated.
+    layer = SlimLinear(8, 8, 8, 8).half()
+    v = torch.full((*BATCH_DIMS, 4, 8), torch.inf).half()
+    s = torch.full((*BATCH_DIMS, 8), torch.inf).half()
+    outputs_v, outputs_s = layer(v, s)
+    assert outputs_v.isfinite().all() and outputs_s.isfinite().all()
+
+
+@pytest.mark.parametrize("lightcone", [False, True])
+@pytest.mark.parametrize("mix_streams", [False, True])
+@pytest.mark.parametrize("autocast", [False, True])
+def test_SlimBlock_float16(autocast: bool, mix_streams: bool, lightcone: bool) -> None:
+    # Large massless vectors, which the norm does not shrink, saturate instead of turning into NaN.
+    layer = SlimBlock(8, 8, num_heads=2, mix_streams=mix_streams, lightcone=lightcone)
+    if not autocast:
+        layer = layer.half()
+    v = torch.zeros(*BATCH_DIMS, 4, 8)
+    v[..., [0] if lightcone else [0, 3], :] = 4e4
+    s = torch.randn(*BATCH_DIMS, 8)
+    with torch.autocast("cpu", torch.float16, enabled=autocast):
+        outputs_v, outputs_s = layer(v.half(), s.half())
+    assert outputs_v.isfinite().all() and outputs_s.isfinite().all()
